@@ -29,6 +29,23 @@ def get_policy_limits(plan: str) -> dict:
     """
     return tools.get_policy_limits(plan)
 
+@mcp.tool()
+def check_claim_eligibility(
+    policy_id: str, category: str, amount: float, incident_date: str, today: str
+) -> dict:
+    """Apply every policy rule to one claim and return a deterministic verdict.
+
+    category: theft, fire, water_damage or accidental_damage. amount: USD, > 0.
+    incident_date and today: ISO dates (YYYY-MM-DD); pass the today you were given.
+    Returns eligible, failed_rule (POLICY_INACTIVE, CATEGORY_NOT_COVERED,
+    FILING_WINDOW_EXPIRED, WAITING_PERIOD, OVER_PER_CLAIM_LIMIT, OVER_ANNUAL_LIMIT or null),
+    reason, est_payout, remaining_annual and flags (HIGH_VALUE, POSSIBLE_DUPLICATE).
+    ALWAYS call this before deciding; never compute dates or limits yourself.
+    Flags mean escalate even when eligible.
+    On failure returns {"error", "code"} (INVALID_ARGUMENT, POLICY_NOT_FOUND).
+    """
+    return tools.check_claim_eligibility(policy_id, category, amount, incident_date, today)
+
 def main() -> None:
     mcp.run()
 
