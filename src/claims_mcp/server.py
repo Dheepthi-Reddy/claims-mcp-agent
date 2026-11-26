@@ -16,6 +16,19 @@ def get_policyholder_info(policy_id: str) -> dict:
     """
     return tools.get_policyholder_info(policy_id)
 
+@mcp.tool()
+def get_policy_limits(plan: str) -> dict:
+    """Get the coverage rules for a plan: "basic", "standard" or "premium".
+
+    Take the plan name from get_policyholder_info. Returns covered_categories,
+    per_claim_limit, annual_limit, deductible (all USD), filing_window_days,
+    waiting_period_days and auto_approve_ceiling.
+    Use it to explain coverage or limits. Do not use it to decide eligibility yourself;
+    check_claim_eligibility applies these rules together with the claim history.
+    On failure returns {"error", "code"}; PLAN_NOT_FOUND means the plan name is unknown.
+    """
+    return tools.get_policy_limits(plan)
+
 def main() -> None:
     mcp.run()
 

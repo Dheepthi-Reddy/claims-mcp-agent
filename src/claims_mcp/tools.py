@@ -20,6 +20,14 @@ def get_policyholder_info(policy_id: str, data_path: Path | None = None) -> dict
 
     return {"policy_id": normalized, **record}
 
+# to retrieve the rules of one plan
+def get_policy_limits(plan: str, data_path: Path | None = None) -> dict:
+    if not isinstance(plan, str) or not plan.strip():
+        return _error("INVALID_ARGUMENT", "plan must be a non-empty string")
 
+    normalized = plan.strip().lower()
+    limits = data_store.load_policies(data_path).get(normalized)
+    if limits is None:
+        return _error("PLAN_NOT_FOUND", f"No plan named {normalized}")
 
-
+    return {"plan": normalized, **limits}
