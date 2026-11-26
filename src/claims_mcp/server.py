@@ -46,6 +46,19 @@ def check_claim_eligibility(
     """
     return tools.check_claim_eligibility(policy_id, category, amount, incident_date, today)
 
+@mcp.tool()
+def flag_for_human_review(policy_id: str, claim_summary: str, reason_code: str) -> dict:
+    """Send a claim to a human adjuster. Required for every ESCALATE decision.
+
+    claim_summary: one or two sentences a human can act on (what, amount, date, why).
+    reason_code: one of AMBIGUOUS_CLAIM, HIGH_VALUE, OVER_LIMIT, POSSIBLE_DUPLICATE,
+    EXCEPTION_CLAIMED, DATA_MISSING. Use DATA_MISSING when the policy is not found
+    or a tool failed. Call it once per claim, after check_claim_eligibility.
+    Do not use it for clear approvals or clear denials.
+    Returns {"ticket_id", "status": "queued"}; on bad input {"error", "code"}.
+    """
+    return tools.flag_for_human_review(policy_id, claim_summary, reason_code)
+
 def main() -> None:
     mcp.run()
 

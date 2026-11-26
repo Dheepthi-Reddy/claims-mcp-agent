@@ -70,7 +70,7 @@ escalates, because a human may approve a partial payout.
 
 ## Rule IDs (each maps to at least one test)
 
-| ID | Rule | failed_rule / flag | Test (tests/test_tools.py) |
+| ID | Rule | failed_rule / flag | Test (tests/test_eligibility.py) |
 |----|------|--------------------|----------------------------|
 | R1 | Policy active on incident date | POLICY_INACTIVE | test_lapsed_policy_denied |
 | R2 | Category covered by plan | CATEGORY_NOT_COVERED | test_uncovered_category |

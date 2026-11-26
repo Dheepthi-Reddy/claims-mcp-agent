@@ -21,3 +21,12 @@ def test_path_is_injectable(tmp_path):
 # all three plans load from policies.json
 def test_loads_three_plans():
     assert sorted(data_store.load_policies()) == ["basic", "premium", "standard"]
+
+def test_missing_escalations_file_is_empty_queue(tmp_path):
+    assert data_store.load_escalations(tmp_path / "nope.json") == []
+
+
+def test_append_escalation_round_trips(tmp_path):
+    path = tmp_path / "escalations.json"
+    data_store.append_escalation({"ticket_id": "ESC-0001"}, path)
+    assert data_store.load_escalations(path) == [{"ticket_id": "ESC-0001"}]
