@@ -4,6 +4,7 @@ import sys
 
 from mcp import Client, StdioServerParameters
 
+
 async def main(tool: str, args: dict) -> None:
     params = StdioServerParameters(command=sys.executable, args=["-m", "claims_mcp.server"])
     async with Client(params) as client:

@@ -1,5 +1,6 @@
 from claims_mcp.tools import get_policyholder_info
 
+
 # to check if the application can retrieve an existing policyholder information 
 def test_policyholder_found_returns_record():
     info = get_policyholder_info("POL-1002")

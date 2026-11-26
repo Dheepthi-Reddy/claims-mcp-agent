@@ -1,5 +1,7 @@
 import json
+
 from claims_mcp import data_store
+
 
 # to test all 7 mock policies load
 def test_loads_all_seven_mock_policies():
