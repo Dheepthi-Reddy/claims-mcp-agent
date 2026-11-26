@@ -4,7 +4,7 @@ Integration tests for the MCP server.
 import json
 
 from mcp import Client
-
+from claims_mcp import data_store
 from claims_mcp.server import mcp
 
 
@@ -35,3 +35,14 @@ async def test_check_claim_eligibility_over_mcp():
             },
         )
     assert json.loads(result.content[0].text)["est_payout"] == 700
+
+async def test_flag_for_human_review_over_mcp(tmp_path, monkeypatch):
+    queue = tmp_path / "escalations.json"
+    monkeypatch.setattr(data_store, "ESCALATIONS_PATH", queue)
+    async with Client(mcp) as client:
+        result = await client.call_tool(
+            "flag_for_human_review",
+            {"policy_id": "POL-1003", "claim_summary": "Laptop theft", "reason_code": "HIGH_VALUE"},
+        )
+    assert json.loads(result.content[0].text) == {"ticket_id": "ESC-0001", "status": "queued"}
+    assert queue.exists()
