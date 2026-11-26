@@ -1,0 +1,29 @@
+{
+  "basic": {
+    "covered_categories": ["theft", "fire"],
+    "per_claim_limit": 2000,
+    "annual_limit": 5000,
+    "deductible": 250,
+    "filing_window_days": 60,
+    "waiting_period_days": 30,
+    "auto_approve_ceiling": 3000
+  },
+  "standard": {
+    "covered_categories": ["theft", "fire", "water_damage"],
+    "per_claim_limit": 5000,
+    "annual_limit": 15000,
+    "deductible": 500,
+    "filing_window_days": 60,
+    "waiting_period_days": 30,
+    "auto_approve_ceiling": 3000
+  },
+  "premium": {
+    "covered_categories": ["theft", "fire", "water_damage", "accidental_damage"],
+    "per_claim_limit": 10000,
+    "annual_limit": 30000,
+    "deductible": 250,
+    "filing_window_days": 60,
+    "waiting_period_days": 30,
+    "auto_approve_ceiling": 3000
+  }
+}

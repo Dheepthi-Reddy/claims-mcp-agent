@@ -18,3 +18,6 @@ def test_path_is_injectable(tmp_path):
     # passing the file path into the function
     assert data_store.load_policyholders(f) == {"POL-X":{"name": "Test"}}
 
+# all three plans load from policies.json
+def test_loads_three_plans():
+    assert sorted(data_store.load_policies()) == ["basic", "premium", "standard"]
