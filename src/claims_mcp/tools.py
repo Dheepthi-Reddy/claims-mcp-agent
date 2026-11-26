@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 from claims_mcp import data_store
@@ -138,3 +138,43 @@ def check_claim_eligibility(
 
     payout = max(0, amount - limits["deductible"])
     return _decision(None, "All eligibility rules passed", payout, remaining, flags)
+
+REASON_CODES = (
+    "AMBIGUOUS_CLAIM",
+    "HIGH_VALUE",
+    "OVER_LIMIT",
+    "POSSIBLE_DUPLICATE",
+    "EXCEPTION_CLAIMED",
+    "DATA_MISSING",
+)
+
+
+# to queue a claim for a human adjuster; the only tool that writes
+def flag_for_human_review(
+    policy_id: str,
+    claim_summary: str,
+    reason_code: str,
+    escalations_path: Path | None = None,
+) -> dict:
+    if not isinstance(policy_id, str) or not policy_id.strip():
+        return _error("INVALID_ARGUMENT", "policy_id must be a non-empty string")
+    if not isinstance(claim_summary, str) or not claim_summary.strip():
+        return _error("INVALID_ARGUMENT", "claim_summary must be a non-empty string")
+    code = reason_code.strip().upper() if isinstance(reason_code, str) else ""
+    if code not in REASON_CODES:
+        return _error("INVALID_ARGUMENT", f"reason_code must be one of {', '.join(REASON_CODES)}")
+
+    existing = data_store.load_escalations(escalations_path)
+    ticket_id = f"ESC-{len(existing) + 1:04d}"
+    data_store.append_escalation(
+        {
+            "ticket_id": ticket_id,
+            "policy_id": policy_id.strip().upper(),
+            "claim_summary": claim_summary.strip(),
+            "reason_code": code,
+            "status": "queued",
+            "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        },
+        escalations_path,
+    )
+    return {"ticket_id": ticket_id, "status": "queued"}

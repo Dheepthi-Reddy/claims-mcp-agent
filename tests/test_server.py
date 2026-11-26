@@ -4,6 +4,7 @@ Integration tests for the MCP server.
 import json
 
 from mcp import Client
+
 from claims_mcp import data_store
 from claims_mcp.server import mcp
 
