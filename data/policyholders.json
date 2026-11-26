@@ -1,0 +1,64 @@
+{
+  "POL-1001": {
+    "name": "Alex Rivera",
+    "plan": "basic",
+    "status": "active",
+    "start_date": "2025-03-01",
+    "end_date": null,
+    "prior_claims": []
+  },
+  "POL-1002": {
+    "name": "Priya Shah",
+    "plan": "standard",
+    "status": "active",
+    "start_date": "2025-01-15",
+    "end_date": null,
+    "prior_claims": []
+  },
+  "POL-1003": {
+    "name": "Jordan Lee",
+    "plan": "premium",
+    "status": "active",
+    "start_date": "2024-06-01",
+    "end_date": null,
+    "prior_claims": []
+  },
+  "POL-1004": {
+    "name": "Sam Okafor",
+    "plan": "standard",
+    "status": "active",
+    "start_date": "2025-05-01",
+    "end_date": null,
+    "prior_claims": [
+      {"date": "2026-11-08", "category": "theft", "amount": 900, "status": "paid"}
+    ]
+  },
+  "POL-1005": {
+    "name": "Maria Gonzalez",
+    "plan": "basic",
+    "status": "lapsed",
+    "start_date": "2024-10-01",
+    "end_date": "2026-09-30",
+    "prior_claims": []
+  },
+  "POL-1006": {
+    "name": "Chen Wei",
+    "plan": "standard",
+    "status": "active",
+    "start_date": "2026-11-10",
+    "end_date": null,
+    "prior_claims": []
+  },
+  "POL-1007": {
+    "name": "Taylor Brooks",
+    "plan": "premium",
+    "status": "active",
+    "start_date": "2023-02-01",
+    "end_date": null,
+    "prior_claims": [
+      {"date": "2026-02-14", "category": "fire", "amount": 9000, "status": "paid"},
+      {"date": "2026-05-20", "category": "water_damage", "amount": 9000, "status": "paid"},
+      {"date": "2026-08-03", "category": "accidental_damage", "amount": 9000, "status": "paid"}
+    ]
+  }
+}
