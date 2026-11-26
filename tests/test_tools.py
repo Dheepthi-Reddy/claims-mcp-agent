@@ -1,6 +1,7 @@
 import pytest
 
-from claims_mcp.tools import get_policyholder_info, get_policy_limits
+from claims_mcp.tools import get_policy_limits, get_policyholder_info
+
 
 # to check if the application can retrieve an existing policyholder information 
 def test_policyholder_found_returns_record():
