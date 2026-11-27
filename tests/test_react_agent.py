@@ -20,9 +20,10 @@ def queue(tmp_path, monkeypatch):
     return path
 
 
-async def run_agent(llm, tracer=None, request="claim", max_steps=10):
+async def run_agent(llm, tracer=None, request="claim", max_steps=10, reviewer=None):
     async with ClaimsMCP(server, tracer) as mcp:
-        return await run(request, llm, mcp, tracer, today=TODAY, max_steps=max_steps)
+        return await run(request, llm, mcp, tracer, today=TODAY, max_steps=max_steps,
+                         reviewer=reviewer)
 
 
 def lookup(policy_id):
@@ -129,6 +130,36 @@ async def test_refusal_is_not_continued_and_goes_to_a_human(tmp_path, queue):
     assert "draft" not in kinds  # the partial submit_decision was never used
     record = json.loads(queue.read_text(encoding="utf-8"))[0]
     assert "general_harms" in record["claim_summary"]
+
+
+# --- reflection --------------------------------------------------------------
+async def test_reflection_revises_the_reply_before_it_is_sent(tmp_path):
+    tracer = Tracer(run_id="run-1", enabled=True, trace_dir=tmp_path)
+    llm = FakeLLM(
+        lookup("POL-1003"),
+        eligibility("POL-1003", "theft", 4500, "2026-11-10"),
+        [tool_use("flag_for_human_review", policy_id="POL-1003",
+                  claim_summary="Theft, $4,500", reason_code="HIGH_VALUE")],
+        [tool_use("submit_decision", decision="ESCALATE", reason_code="HIGH_VALUE",
+                  response="Queued for review as ESC-0001. You will be paid $4,250.")],
+    )
+    fixed = "Your claim is queued for review by a human adjuster as ticket ESC-0001."
+    reviewer = FakeLLM([tool_use("submit_review", verdict="REVISED",
+                                 issues=["Promised a payout before review."],
+                                 revised_response=fixed)])
+    final = await run_agent(llm, tracer, reviewer=reviewer)
+    assert final["reflection"] == "REVISED"
+    assert final["response"] == fixed
+    assert final["draft_response"].endswith("You will be paid $4,250.")
+    kinds = [e["kind"] for e in load_events(tmp_path / "run-1.jsonl")]
+    assert kinds[-4:] == ["draft", "guardrail", "reflection", "final"]
+
+
+async def test_without_a_reviewer_the_draft_goes_out_unreviewed():
+    llm = FakeLLM(eligibility("POL-1002", "theft", 1200, "2026-11-10"), submit("APPROVE"))
+    final = await run_agent(llm)
+    assert final["reflection"] is None
+    assert final["response"] == final["draft_response"]
 
 
 # --- loop mechanics --------------------------------------------------------
