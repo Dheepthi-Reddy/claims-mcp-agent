@@ -20,6 +20,7 @@ class AnthropicLLM:
             system=system,
             messages=messages,
             tools=tools,
+            thinking={"type": "adaptive", "display": "summarized"},
         )
 
     
@@ -29,6 +30,15 @@ _ids = itertools.count(1)
 
 def text(value: str):
     return SimpleNamespace(type="text", text=value)
+
+
+def thinking(value: str):
+    return SimpleNamespace(type="thinking", thinking=value, signature="fake-signature")
+
+
+def refusal(category: str = "general_harms"):
+    """Put this in a scripted turn to make FakeLLM answer with stop_reason "refusal"."""
+    return SimpleNamespace(type="refusal_marker", category=category)
 
 
 def tool_use(name: str, **arguments):
@@ -48,6 +58,11 @@ class FakeLLM:
         self.calls.append({"system": system, "messages": list(messages), "tools": tools})
         if not self._turns:
             raise AssertionError("FakeLLM ran out of scripted turns")
-        content = self._turns.pop(0)
+        turn = self._turns.pop(0)
+        content = [b for b in turn if b.type != "refusal_marker"]
+        marker = next((b for b in turn if b.type == "refusal_marker"), None)
+        if marker is not None:
+            details = SimpleNamespace(type="refusal", category=marker.category)
+            return SimpleNamespace(stop_reason="refusal", stop_details=details, content=content)
         stop = "tool_use" if any(b.type == "tool_use" for b in content) else "end_turn"
-        return SimpleNamespace(stop_reason=stop, content=content)
+        return SimpleNamespace(stop_reason=stop, stop_details=None, content=content)

@@ -17,8 +17,7 @@ SYSTEM = """You are a claims assistant for an insurance company. You investigate
 and decide APPROVE, DENY or ESCALATE, using only the tools.
 
 How to work:
-- Before every tool call, write one short line starting with "Thought:" that says what you \
-need next and why.
+-  Before each tool call, say in one short line what you are about to do.
 - Call get_policyholder_info first. Then take category, amount (USD) and incident_date from \
 the message and call check_claim_eligibility. Never compute dates, limits or payouts yourself.
 
@@ -77,11 +76,11 @@ def _record_facts(facts: dict, name: str, arguments: dict, result: dict) -> None
                            "reason_code": str(arguments.get("reason_code", "")).upper()}
 
 
-async def _fallback(request: str, facts: dict, mcp: ClaimsMCP, tracer: Tracer, steps: int) -> dict:
-    """Out of steps without an accepted decision: hand it to a human, never guess."""
+async def _fallback(request: str, why: str, facts: dict, mcp: ClaimsMCP, tracer: Tracer) -> dict:
+    """No accepted decision (out of steps, or the model declined): hand it to a human."""
     arguments = {
         "policy_id": facts.get("policy_id") or "UNKNOWN",
-        "claim_summary": f"Agent could not reach a decision in {steps} steps. Request: {request}",
+        "claim_summary": f"Agent could not decide: {why}. Request: {request}",
         "reason_code": "DATA_MISSING",
     }
     tracer.event("tool_call", "Agent", "MCPClient",
@@ -110,13 +109,24 @@ async def run(request: str, llm, mcp: ClaimsMCP, tracer: Tracer | None = None,
         tracer.event("llm_request", "Agent", "LLM", {"model": llm.model, "step": step})
         start = time.perf_counter()
         response = await llm.create(SYSTEM, messages, tools)
-        tracer.event("llm_response", "LLM", "Agent", {"stop_reason": response.stop_reason},
+        category = getattr(response.stop_details, "category", None)
+        tracer.event("llm_response", "LLM", "Agent",
+                     {"stop_reason": response.stop_reason, "refusal_category": category},
                      (time.perf_counter() - start) * 1000)
+        if response.stop_reason == "refusal":
+            # a declined turn is not continued and its (possibly partial) content is not used
+            why = f"the model declined at step {step} (category: {category})"
+            tracer.event("guardrail", "Agent", "Agent", why)
+            final = await _fallback(request, why, facts, mcp, tracer)
+            final.update(steps=step, guardrail_retries=retries)
+            tracer.event("final", "Agent", "User", final)
+            return final
         # append the assistant turn unchanged: the history must stay append-only
         messages.append({"role": "assistant", "content": response.content})
 
-        text = " ".join(b.text.strip() for b in response.content if b.type == "text")
-        thought = text.removeprefix("Thought:").strip()
+        notes = [b.thinking for b in response.content if b.type == "thinking"]
+        notes += [b.text for b in response.content if b.type == "text"]
+        thought = " ".join(n.strip() for n in notes if n.strip()).removeprefix("Thought:").strip()
         if thought:
             tracer.event("thought", "Agent", "Agent", thought)
 
@@ -163,7 +173,8 @@ async def run(request: str, llm, mcp: ClaimsMCP, tracer: Tracer | None = None,
 
         messages.append({"role": "user", "content": results})
 
-    final = await _fallback(request, facts, mcp, tracer, max_steps)
+    why = f"no accepted decision in {max_steps} steps"
+    final = await _fallback(request, why, facts, mcp, tracer)
     final.update(steps=max_steps, guardrail_retries=retries)
     tracer.event("final", "Agent", "User", final)
     return final
