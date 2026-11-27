@@ -9,6 +9,7 @@ from agent import config
 from agent.guardrails import check_decision
 from agent.llm import AnthropicLLM
 from agent.mcp_client import ClaimsMCP
+from agent.reflection import reflect
 from agent.trace import Tracer
 
 MAX_STEPS = 10
@@ -17,7 +18,7 @@ SYSTEM = """You are a claims assistant for an insurance company. You investigate
 and decide APPROVE, DENY or ESCALATE, using only the tools.
 
 How to work:
--  Before each tool call, say in one short line what you are about to do.
+- Before each tool call, say in one short line what you are about to do.
 - Call get_policyholder_info first. Then take category, amount (USD) and incident_date from \
 the message and call check_claim_eligibility. Never compute dates, limits or payouts yourself.
 
@@ -41,8 +42,9 @@ and promise nothing the tools did not confirm."""
 SUBMIT_DECISION = {
     "name": "submit_decision",
     "description": (
-        "Submit the final decision for this claim. Call it exactly once, as your last action, "
-        "after check_claim_eligibility (and after flag_for_human_review when escalating)."
+        "Submit the final decision for this claim. Call it exactly once, as your last action: "
+        "after check_claim_eligibility for APPROVE or DENY, and after flag_for_human_review "
+        "for ESCALATE."
     ),
     "input_schema": {
         "type": "object",
@@ -65,6 +67,7 @@ SUBMIT_DECISION = {
 
 def _record_facts(facts: dict, name: str, arguments: dict, result: dict) -> None:
     """Remember what the tools said, so the guardrail checks facts rather than the LLM's word."""
+    facts.setdefault("observations", []).append(result)
     if "policy_id" in arguments:
         facts["policy_id"] = arguments["policy_id"]
     if "error" in result:
@@ -93,11 +96,12 @@ async def _fallback(request: str, why: str, facts: dict, mcp: ClaimsMCP, tracer:
         "failed_rule": None,
         "response": "Your claim has been passed to a human reviewer, who will contact you.",
         "ticket_id": result.get("ticket_id"),
+        "reflection": None,
     }
 
 
 async def run(request: str, llm, mcp: ClaimsMCP, tracer: Tracer | None = None,
-              today: str = config.TODAY, max_steps: int = MAX_STEPS) -> dict:
+              today: str = config.TODAY, max_steps: int = MAX_STEPS, reviewer=None) -> dict:
     tracer = tracer or Tracer(enabled=False)
     tools = await mcp.anthropic_tools() + [SUBMIT_DECISION]
     messages = [{"role": "user", "content": f"Today's date is {today}.\n\nClaim: {request}"}]
@@ -156,14 +160,21 @@ async def run(request: str, llm, mcp: ClaimsMCP, tracer: Tracer | None = None,
             problems = check_decision(draft, facts)
             tracer.event("guardrail", "Agent", "Agent", problems or "passed")
             if not problems:
+                # the decision is valid; reflection now checks the wording of the reply
+                reply, verdict = draft["response"], None
+                if reviewer is not None:
+                    review = await reflect(reviewer, request, draft, facts, tracer)
+                    reply, verdict = review["response"], review["verdict"]
                 final = {
                     "decision": draft["decision"],
                     "reason_code": draft.get("reason_code"),
                     "failed_rule": draft.get("failed_rule"),
-                    "response": draft["response"],
+                    "response": reply,
                     "ticket_id": (facts.get("ticket") or {}).get("ticket_id"),
                     "steps": step,
                     "guardrail_retries": retries,
+                    "reflection": verdict,
+                    "draft_response": draft["response"],
                 }
                 tracer.event("final", "Agent", "User", final)
                 return final
@@ -185,7 +196,8 @@ async def main() -> None:
         sys.exit('Usage: uv run python -m agent.react_agent "<claim message with policy id>"')
     tracer = Tracer()
     async with ClaimsMCP(tracer=tracer) as mcp:
-        final = await run(sys.argv[1], AnthropicLLM(), mcp, tracer)
+        llm = AnthropicLLM()
+        final = await run(sys.argv[1], llm, mcp, tracer, reviewer=llm)
     print(json.dumps(final, indent=2))
     if tracer.enabled:
         print(f"trace: {tracer.path}")
