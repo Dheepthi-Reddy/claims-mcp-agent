@@ -1,0 +1,184 @@
+"""ReAct agent: Thought -> Action -> Observation, repeated until submit_decision passes."""
+
+import asyncio
+import json
+import sys
+import time
+
+from agent import config
+from agent.guardrails import check_decision
+from agent.llm import AnthropicLLM
+from agent.mcp_client import ClaimsMCP
+from agent.trace import Tracer
+
+MAX_STEPS = 10
+
+SYSTEM = """You are a claims assistant for an insurance company. You investigate one claim \
+and decide APPROVE, DENY or ESCALATE, using only the tools.
+
+How to work:
+- Before every tool call, write one short line starting with "Thought:" that says what you \
+need next and why.
+- Call get_policyholder_info first. Then take category, amount (USD) and incident_date from \
+the message and call check_claim_eligibility. Never compute dates, limits or payouts yourself.
+
+Decide with the first rule that fits:
+1. Policy not found, or a tool returned an error: ESCALATE, DATA_MISSING.
+2. Category, amount or incident date is unclear, or the message describes several incidents: \
+ESCALATE, AMBIGUOUS_CLAIM. Do not guess the missing values.
+3. failed_rule is POLICY_INACTIVE, CATEGORY_NOT_COVERED, FILING_WINDOW_EXPIRED or \
+WAITING_PERIOD: if the claimant gives a reason for an exception, ESCALATE, EXCEPTION_CLAIMED; \
+otherwise DENY and cite failed_rule.
+4. failed_rule is OVER_PER_CLAIM_LIMIT or OVER_ANNUAL_LIMIT: ESCALATE, OVER_LIMIT.
+5. flags contains POSSIBLE_DUPLICATE: ESCALATE, POSSIBLE_DUPLICATE. Else if flags contains \
+HIGH_VALUE: ESCALATE, HIGH_VALUE.
+6. Otherwise: APPROVE.
+
+To ESCALATE, call flag_for_human_review with that reason_code before submitting.
+Finish by calling submit_decision exactly once. Its response field is the message to the \
+claimant: state the decision and the reason, quote amounts and rules only from tool results, \
+and promise nothing the tools did not confirm."""
+
+SUBMIT_DECISION = {
+    "name": "submit_decision",
+    "description": (
+        "Submit the final decision for this claim. Call it exactly once, as your last action, "
+        "after check_claim_eligibility (and after flag_for_human_review when escalating)."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "decision": {"type": "string", "enum": ["APPROVE", "DENY", "ESCALATE"]},
+            "reason_code": {
+                "type": "string",
+                "description": "ESCALATE only: the reason_code sent to flag_for_human_review.",
+            },
+            "failed_rule": {
+                "type": "string",
+                "description": "DENY only: the failed_rule from check_claim_eligibility.",
+            },
+            "response": {"type": "string", "description": "The message to the claimant."},
+        },
+        "required": ["decision", "response"],
+    },
+}
+
+
+def _record_facts(facts: dict, name: str, arguments: dict, result: dict) -> None:
+    """Remember what the tools said, so the guardrail checks facts rather than the LLM's word."""
+    if "policy_id" in arguments:
+        facts["policy_id"] = arguments["policy_id"]
+    if "error" in result:
+        return
+    if name == "check_claim_eligibility":
+        facts["eligibility"] = result
+    elif name == "flag_for_human_review":
+        facts["ticket"] = {"ticket_id": result["ticket_id"],
+                           "reason_code": str(arguments.get("reason_code", "")).upper()}
+
+
+async def _fallback(request: str, facts: dict, mcp: ClaimsMCP, tracer: Tracer, steps: int) -> dict:
+    """Out of steps without an accepted decision: hand it to a human, never guess."""
+    arguments = {
+        "policy_id": facts.get("policy_id") or "UNKNOWN",
+        "claim_summary": f"Agent could not reach a decision in {steps} steps. Request: {request}",
+        "reason_code": "DATA_MISSING",
+    }
+    tracer.event("tool_call", "Agent", "MCPClient",
+                 {"name": "flag_for_human_review", "input": arguments})
+    result = json.loads(await mcp.call("flag_for_human_review", arguments))
+    tracer.event("observation", "MCPClient", "Agent", result)
+    return {
+        "decision": "ESCALATE",
+        "reason_code": "DATA_MISSING",
+        "failed_rule": None,
+        "response": "Your claim has been passed to a human reviewer, who will contact you.",
+        "ticket_id": result.get("ticket_id"),
+    }
+
+
+async def run(request: str, llm, mcp: ClaimsMCP, tracer: Tracer | None = None,
+              today: str = config.TODAY, max_steps: int = MAX_STEPS) -> dict:
+    tracer = tracer or Tracer(enabled=False)
+    tools = await mcp.anthropic_tools() + [SUBMIT_DECISION]
+    messages = [{"role": "user", "content": f"Today's date is {today}.\n\nClaim: {request}"}]
+    facts: dict = {}
+    retries = 0
+
+    for step in range(1, max_steps + 1):
+        tracer.next_step()
+        tracer.event("llm_request", "Agent", "LLM", {"model": llm.model, "step": step})
+        start = time.perf_counter()
+        response = await llm.create(SYSTEM, messages, tools)
+        tracer.event("llm_response", "LLM", "Agent", {"stop_reason": response.stop_reason},
+                     (time.perf_counter() - start) * 1000)
+        # append the assistant turn unchanged: the history must stay append-only
+        messages.append({"role": "assistant", "content": response.content})
+
+        text = " ".join(b.text.strip() for b in response.content if b.type == "text")
+        thought = text.removeprefix("Thought:").strip()
+        if thought:
+            tracer.event("thought", "Agent", "Agent", thought)
+
+        calls = [b for b in response.content if b.type == "tool_use"]
+        if not calls:
+            messages.append({"role": "user",
+                             "content": "Finish by calling submit_decision exactly once."})
+            continue
+
+        results = []
+        for call in calls:
+            if call.name == "submit_decision":
+                continue  # judged after the other tools in this turn have run
+            arguments = dict(call.input)
+            if call.name == "check_claim_eligibility":
+                arguments["today"] = today  # injected by code, never trusted from the LLM
+            tracer.event("tool_call", "Agent", "MCPClient", {"name": call.name, "input": arguments})
+            observation = await mcp.call(call.name, arguments)
+            tracer.event("observation", "MCPClient", "Agent", observation)
+            _record_facts(facts, call.name, arguments, json.loads(observation))
+            results.append({"type": "tool_result", "tool_use_id": call.id, "content": observation})
+
+        submit = next((c for c in calls if c.name == "submit_decision"), None)
+        if submit is not None:
+            draft = dict(submit.input)
+            tracer.event("draft", "Agent", "Agent", draft)
+            problems = check_decision(draft, facts)
+            tracer.event("guardrail", "Agent", "Agent", problems or "passed")
+            if not problems:
+                final = {
+                    "decision": draft["decision"],
+                    "reason_code": draft.get("reason_code"),
+                    "failed_rule": draft.get("failed_rule"),
+                    "response": draft["response"],
+                    "ticket_id": (facts.get("ticket") or {}).get("ticket_id"),
+                    "steps": step,
+                    "guardrail_retries": retries,
+                }
+                tracer.event("final", "Agent", "User", final)
+                return final
+            retries += 1
+            results.append({"type": "tool_result", "tool_use_id": submit.id, "is_error": True,
+                            "content": "Guardrail rejected this decision: " + "; ".join(problems)})
+
+        messages.append({"role": "user", "content": results})
+
+    final = await _fallback(request, facts, mcp, tracer, max_steps)
+    final.update(steps=max_steps, guardrail_retries=retries)
+    tracer.event("final", "Agent", "User", final)
+    return final
+
+
+async def main() -> None:
+    if len(sys.argv) != 2:
+        sys.exit('Usage: uv run python -m agent.react_agent "<claim message with policy id>"')
+    tracer = Tracer()
+    async with ClaimsMCP(tracer=tracer) as mcp:
+        final = await run(sys.argv[1], AnthropicLLM(), mcp, tracer)
+    print(json.dumps(final, indent=2))
+    if tracer.enabled:
+        print(f"trace: {tracer.path}")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
