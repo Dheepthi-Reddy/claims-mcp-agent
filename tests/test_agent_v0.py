@@ -104,4 +104,5 @@ async def test_anthropic_llm_sends_a_valid_request():
     # forced tool_choice and custom temperature are rejected by this model
     assert "tool_choice" not in sent
     assert "temperature" not in sent
+    assert sent["thinking"] == {"type": "adaptive", "display": "summarized"}
     json.dumps(sent)  # the request must be plain JSON-serialisable data
