@@ -42,8 +42,9 @@ and promise nothing the tools did not confirm."""
 SUBMIT_DECISION = {
     "name": "submit_decision",
     "description": (
-        "Submit the final decision for this claim. Call it exactly once, as your last action, "
-        "after check_claim_eligibility (and after flag_for_human_review when escalating)."
+        "Submit the final decision for this claim. Call it exactly once, as your last action: "
+        "after check_claim_eligibility for APPROVE or DENY, and after flag_for_human_review "
+        "for ESCALATE."
     ),
     "input_schema": {
         "type": "object",

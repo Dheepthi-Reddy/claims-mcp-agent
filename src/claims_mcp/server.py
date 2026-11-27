@@ -79,7 +79,8 @@ def flag_for_human_review(policy_id: str, claim_summary: str, reason_code: str) 
     claim_summary: one or two sentences a human can act on (what, amount, date, why).
     reason_code: one of AMBIGUOUS_CLAIM, HIGH_VALUE, OVER_LIMIT, POSSIBLE_DUPLICATE,
     EXCEPTION_CLAIMED, DATA_MISSING. Use DATA_MISSING when the policy is not found
-    or a tool failed. Call it once per claim, after check_claim_eligibility.
+    or a tool failed. Call it once per claim, before submit_decision; when the policy
+    is not found or the claim is ambiguous, call it without check_claim_eligibility.
     Do not use it for clear approvals or clear denials.
     Returns {"ticket_id", "status": "queued"}; on bad input {"error", "code"}.
     """
