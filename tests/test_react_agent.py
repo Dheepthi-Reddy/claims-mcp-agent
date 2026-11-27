@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from agent.llm import FakeLLM, text, tool_use
+from agent.llm import FakeLLM, refusal, text, thinking, tool_use
 from agent.mcp_client import ClaimsMCP
 from agent.react_agent import SUBMIT_DECISION, run
 from agent.trace import Tracer, load_events
@@ -118,6 +118,19 @@ async def test_out_of_steps_escalates_as_data_missing(queue):
     assert json.loads(queue.read_text(encoding="utf-8"))[0]["policy_id"] == "POL-1002"
 
 
+async def test_refusal_is_not_continued_and_goes_to_a_human(tmp_path, queue):
+    tracer = Tracer(run_id="run-1", enabled=True, trace_dir=tmp_path)
+    partial = tool_use("submit_decision", decision="ES")  # cut off by the refusal
+    llm = FakeLLM(lookup("POL-1003"), [refusal("general_harms"), partial])
+    final = await run_agent(llm, tracer)
+    assert (final["decision"], final["reason_code"]) == ("ESCALATE", "DATA_MISSING")
+    assert final["steps"] == 2
+    kinds = [e["kind"] for e in load_events(tmp_path / "run-1.jsonl")]
+    assert "draft" not in kinds  # the partial submit_decision was never used
+    record = json.loads(queue.read_text(encoding="utf-8"))[0]
+    assert "general_harms" in record["claim_summary"]
+
+
 # --- loop mechanics --------------------------------------------------------
 async def test_today_is_injected_not_taken_from_the_llm(tmp_path):
     tracer = Tracer(run_id="run-1", enabled=True, trace_dir=tmp_path)
@@ -128,6 +141,16 @@ async def test_today_is_injected_not_taken_from_the_llm(tmp_path):
     assert final["decision"] == "APPROVE"  # with 2030 it would be FILING_WINDOW_EXPIRED
     calls = [e for e in load_events(tmp_path / "run-1.jsonl") if e["kind"] == "mcp_request"]
     assert calls[0]["payload"]["arguments"]["today"] == TODAY
+
+async def test_thinking_summary_becomes_the_thought(tmp_path):
+    tracer = Tracer(run_id="run-1", enabled=True, trace_dir=tmp_path)
+    turn = [thinking("The plan decides coverage, so look it up."),
+            tool_use("get_policyholder_info", policy_id="POL-1002")]
+    llm = FakeLLM(turn, eligibility("POL-1002", "theft", 1200, "2026-11-10"), submit("APPROVE"))
+    await run_agent(llm, tracer)
+    thoughts = [e["payload"] for e in load_events(tmp_path / "run-1.jsonl")
+                if e["kind"] == "thought"]
+    assert thoughts[0] == "The plan decides coverage, so look it up."
 
 
 async def test_reply_without_tool_call_gets_a_nudge():
