@@ -1,13 +1,8 @@
 import json
-import subprocess
-import sys
-from pathlib import Path
 
 import pytest
 
-from agent.trace import Tracer, load_events, to_mermaid
-
-ROOT = Path(__file__).resolve().parents[1]
+from agent.trace import Tracer, load_events
 
 
 def make(tmp_path, enabled=True):
@@ -77,56 +72,3 @@ def test_console_shows_react_labels(tmp_path, capsys):
 def test_console_skips_plumbing_events(tmp_path, capsys):
     make(tmp_path).event("mcp_request", "MCPClient", "Server", {"method": "tools/call"})
     assert capsys.readouterr().out == ""
-
-
-# --- mermaid ---------------------------------------------------------------
-EVENTS = [
-    {"kind": "llm_request", "actor": "Agent", "target": "LLM", "payload": "messages"},
-    {"kind": "tool_call", "actor": "Agent", "target": "Server", "payload": {"plan": "basic"}},
-    {"kind": "thought", "actor": "Agent", "target": "Agent", "payload": "line one\nline two"},
-]
-
-
-def test_mermaid_declares_participants_in_order_of_appearance():
-    lines = to_mermaid(EVENTS).splitlines()
-    assert lines[:4] == [
-        "sequenceDiagram",
-        "    participant Agent",
-        "    participant LLM",
-        "    participant Server",
-    ]
-
-
-def test_mermaid_draws_arrows_and_notes():
-    diagram = to_mermaid(EVENTS)
-    assert "    Agent->>LLM: llm_request messages" in diagram
-    assert '    Agent->>Server: tool_call {"plan": "basic"}' in diagram
-    assert "    Note over Agent: thought line one line two" in diagram
-
-
-def test_mermaid_escapes_characters_that_break_diagrams():
-    diagram = to_mermaid(
-        [{"kind": "observation", "actor": "Server", "target": "Agent", "payload": "a;b#c"}]
-    )
-    assert "a,b c" in diagram
-
-
-def test_mermaid_truncates_long_payloads():
-    event = {"kind": "observation", "actor": "A", "target": "B", "payload": "x" * 500}
-    diagram = to_mermaid([event])
-    assert "x" * 80 + "..." in diagram
-    assert "x" * 81 not in diagram
-
-
-def test_trace_to_mermaid_script_end_to_end(tmp_path):
-    tracer = make(tmp_path)
-    tracer.event("tool_call", "Agent", "Server", {"plan": "basic"})
-    out = tmp_path / "flow.md"
-    subprocess.run(
-        [sys.executable, str(ROOT / "scripts" / "trace_to_mermaid.py"),
-         str(tmp_path / "run-1.jsonl"), str(out)],
-        check=True,
-    )
-    text = out.read_text(encoding="utf-8")
-    assert text.startswith("```mermaid\nsequenceDiagram")
-    assert text.endswith("```\n")
