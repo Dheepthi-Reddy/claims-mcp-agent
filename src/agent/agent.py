@@ -1,4 +1,4 @@
-"""Agent v0: one hardcoded request, one LLM call, one tool call through MCP. No loop yet."""
+"""Simple agent: one hardcoded request, one LLM call, one tool call through MCP. No loop yet."""
 
 import asyncio
 import json

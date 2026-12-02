@@ -1,7 +1,7 @@
 import json
 from types import SimpleNamespace
 
-from agent.agent_v0 import SYSTEM, run_once
+from agent.agent import SYSTEM, run_once
 from agent.llm import AnthropicLLM
 from agent.mcp_client import ClaimsMCP
 from agent.trace import Tracer, load_events
