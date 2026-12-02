@@ -17,6 +17,7 @@ class ClaimsMCP:
         self._client = Client(target or SERVER)
         self._tracer = tracer or Tracer(enabled=False)
 
+    # Start the server and connect to it.
     async def __aenter__(self):
         await self._client.__aenter__()
         return self
@@ -24,6 +25,7 @@ class ClaimsMCP:
     async def __aexit__(self, *exc_info):
         return await self._client.__aexit__(*exc_info)
 
+    # Translate the server's tool list into the format Claude expects
     async def anthropic_tools(self) -> list[dict]:
         tools = (await self._client.list_tools()).tools
         return [
@@ -31,6 +33,7 @@ class ClaimsMCP:
             for t in tools
         ]
 
+    # Call a tool and hand back the result as text.
     async def call(self, name: str, arguments: dict) -> str:
         self._tracer.event("mcp_request", "MCPClient", "Server",
                            {"method": "tools/call", "name": name, "arguments": arguments})

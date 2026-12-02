@@ -65,6 +65,7 @@ SUBMIT_DECISION = {
 }
 
 
+# remembers what the tools actually returned
 def _record_facts(facts: dict, name: str, arguments: dict, result: dict) -> None:
     """Remember what the tools said, so the guardrail checks facts rather than the LLM's word."""
     facts.setdefault("observations", []).append(result)
@@ -79,6 +80,7 @@ def _record_facts(facts: dict, name: str, arguments: dict, result: dict) -> None
                            "reason_code": str(arguments.get("reason_code", "")).upper()}
 
 
+# hands the claim to a human when the agent can't decide
 async def _fallback(request: str, why: str, facts: dict, mcp: ClaimsMCP, tracer: Tracer) -> dict:
     """No accepted decision (out of steps, or the model declined): hand it to a human."""
     arguments = {
@@ -100,6 +102,7 @@ async def _fallback(request: str, why: str, facts: dict, mcp: ClaimsMCP, tracer:
     }
 
 
+# the ReAct loop
 async def run(request: str, llm, mcp: ClaimsMCP, tracer: Tracer | None = None,
               today: str = config.TODAY, max_steps: int = MAX_STEPS, reviewer=None) -> dict:
     tracer = tracer or Tracer(enabled=False)
@@ -112,6 +115,7 @@ async def run(request: str, llm, mcp: ClaimsMCP, tracer: Tracer | None = None,
         tracer.next_step()
         tracer.event("llm_request", "Agent", "LLM", {"model": llm.model, "step": step})
         start = time.perf_counter()
+        # THOUGHT: ask Claude what to do next
         response = await llm.create(SYSTEM, messages, tools)
         category = getattr(response.stop_details, "category", None)
         tracer.event("llm_response", "LLM", "Agent",
@@ -148,6 +152,7 @@ async def run(request: str, llm, mcp: ClaimsMCP, tracer: Tracer | None = None,
             if call.name == "check_claim_eligibility":
                 arguments["today"] = today  # injected by code, never trusted from the LLM
             tracer.event("tool_call", "Agent", "MCPClient", {"name": call.name, "input": arguments})
+            # ACTION → OBSERVATION through the MCP server
             observation = await mcp.call(call.name, arguments)
             tracer.event("observation", "MCPClient", "Agent", observation)
             _record_facts(facts, call.name, arguments, json.loads(observation))
@@ -157,12 +162,14 @@ async def run(request: str, llm, mcp: ClaimsMCP, tracer: Tracer | None = None,
         if submit is not None:
             draft = dict(submit.input)
             tracer.event("draft", "Agent", "Agent", draft)
+            # GUARDRAIL: does the decision match the facts?
             problems = check_decision(draft, facts)
             tracer.event("guardrail", "Agent", "Agent", problems or "passed")
             if not problems:
                 # the decision is valid; reflection now checks the wording of the reply
                 reply, verdict = draft["response"], None
                 if reviewer is not None:
+                    # REFLECTION: is the wording safe?
                     review = await reflect(reviewer, request, draft, facts, tracer)
                     reply, verdict = review["response"], review["verdict"]
                 final = {
